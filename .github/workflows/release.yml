@@ -1,0 +1,100 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  # 构建 mac / windows 安装包（Rust 二进制压缩包）
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            archive: scx-void-${{ github.ref_name }}-aarch64-apple-darwin.tar.gz
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            archive: scx-void-${{ github.ref_name }}-x86_64-apple-darwin.tar.gz
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive: scx-void-${{ github.ref_name }}-x86_64-pc-windows-msvc.zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: dtolnay/rust-toolchain@e2a55d2ffb04f378e9626c28d38b36d230d1e12f # v1
+        with:
+          target: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: 校验 tag 与 Cargo.toml 版本一致
+        shell: bash
+        run: test "v$(grep -m1 '^version' Cargo.toml | sed 's/version = "\(.*\)"/\1/')" = "${GITHUB_REF_NAME}"
+
+      - name: 构建
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: 打包（macOS）
+        if: runner.os == 'macOS'
+        run: |
+          tar -czf "${{ matrix.archive }}" -C "target/${{ matrix.target }}/release" scx-void
+          echo "$(shasum -a 256 "${{ matrix.archive }}" | cut -d' ' -f1)  ${{ matrix.archive }}" > "${{ matrix.archive }}.sha256"
+
+      - name: 打包（Windows）
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "target/${{ matrix.target }}/release/scx-void.exe" -DestinationPath "${{ matrix.archive }}"
+          $hash = (Get-FileHash "${{ matrix.archive }}" -Algorithm SHA256).Hash.ToLower()
+          "$hash  ${{ matrix.archive }}" | Out-File -Encoding ascii "${{ matrix.archive }}.sha256"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ matrix.archive }}
+          path: |
+            ${{ matrix.archive }}
+            ${{ matrix.archive }}.sha256
+
+  # 创建 Release 并关联 tag，使用 git-cliff 生成的变更信息作为说明
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # git-cliff 需要完整历史来对比上一个 tag 生成变更内容
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      # 生成变更内容：基于 Conventional Commits，配置见 cliff.toml（与 scx-api-tool 一致）
+      - name: 生成变更日志
+        id: git-cliff
+        # 第三方 action 一律钉 commit SHA（可变 tag 被劫持即获得本 workflow 的 contents:write）；
+        # 升级时改 SHA 并同步注释里的版本号
+        uses: orhun/git-cliff-action@a9a95522b26fe6403f7bb24031f21fb573d0f5ff # v4
+        with:
+          config: cliff.toml
+          args: --latest --strip header
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      # tag push 触发时自动关联同名 tag
+      - name: 创建 GitHub Release
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3
+        with:
+          tag_name: ${{ github.ref_name }}
+          body: ${{ steps.git-cliff.outputs.content }}
+          files: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*.sha256

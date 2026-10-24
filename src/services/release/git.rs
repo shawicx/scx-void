@@ -27,6 +27,19 @@ fn run_git_run(cwd: &Path, args: &[&str]) -> Result<(), ScxVoidError> {
     }
 }
 
+/// 仓库根目录；不在 git 仓库内时返回 NotAGitRepository
+pub fn repo_root(cwd: &Path) -> Result<std::path::PathBuf, ScxVoidError> {
+    let out = duct::cmd("git", &["rev-parse", "--show-toplevel"])
+        .dir(cwd)
+        .read()
+        .map_err(|_| ScxVoidError::NotAGitRepository)?;
+    let root = out.trim();
+    if root.is_empty() {
+        return Err(ScxVoidError::NotAGitRepository);
+    }
+    Ok(std::path::PathBuf::from(root))
+}
+
 pub fn is_git_repo(cwd: &Path) -> bool {
     duct::cmd("git", &["rev-parse", "--git-dir"])
         .dir(cwd)

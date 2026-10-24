@@ -24,6 +24,17 @@ pub fn parse_version(s: &str) -> Result<Version, ScxVoidError> {
         .map_err(|_| ScxVoidError::InvalidVersion(s.trim().to_string()))
 }
 
+/// 宽松解析：Android versionName 等场景常见 "1.0" / "1" 少段写法，按 1.0.0 语义补齐
+pub fn parse_version_lenient(s: &str) -> Result<Version, ScxVoidError> {
+    let t = s.trim();
+    let padded = match t.split('.').count() {
+        1 => format!("{}.0.0", t),
+        2 => format!("{}.0", t),
+        _ => t.to_string(),
+    };
+    Version::parse(&padded).map_err(|_| ScxVoidError::InvalidVersion(t.to_string()))
+}
+
 pub fn bump(v: &Version, kind: BumpKind) -> Version {
     let (major, minor, patch) = match kind {
         BumpKind::Patch => (v.major, v.minor, v.patch + 1),

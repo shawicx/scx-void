@@ -66,7 +66,7 @@ enum Commands {
         #[arg(long)]
         overwrite: bool,
     },
-    /// 版本发布：Node.js CLI 项目发布 npm；Tauri V2 项目打 tag 推送
+    /// 版本发布：多项目仓库自动识别子项目（Node CLI / Tauri / Android / Swift），更新版本、打 tag、推送（Node 可选 npm 发布）
     Release {
         #[command(flatten)]
         args: cli::ReleaseArgs,

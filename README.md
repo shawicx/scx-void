@@ -198,25 +198,34 @@ scx-void compress photo.jpg -q 75 --overwrite
 
 ### `release` — 版本发布
 
-在目标项目目录执行，自动检测项目类型并完成版本发布（类似 standard-version）：
+支持**多项目（monorepo）仓库**：自动扫描仓库根目录与子目录，识别全部可发布项目；在项目目录内执行时直接选中该项目，在仓库根执行时按 `--type` 过滤或交互选择。
 
-- **Node.js CLI 项目**：更新 `package.json` 版本 → `git commit` → `git tag v{版本}` → 推送 → `npm publish`
-- **Tauri V2 项目**：同步更新 `package.json` / `src-tauri/tauri.conf.json` / `src-tauri/Cargo.toml` → `git commit` → `git tag v{版本}` → 推送
+- **Node.js CLI 项目**：更新 `package.json` 版本 → `git commit` → `git tag` → 推送 → `npm publish`
+- **Tauri V2 项目**：同步更新 `package.json` / `src-tauri/tauri.conf.json` / `src-tauri/Cargo.toml` → `git commit` → `git tag` → 推送
+- **Android（Kotlin）项目**：更新应用模块 `build.gradle(.kts)` 的 `versionName`（`versionCode` 自增）→ `git commit` → `git tag` → 推送
+- **macOS（Swift）项目**：更新 `*.xcodeproj/project.pbxproj` 的 `MARKETING_VERSION`（`CURRENT_PROJECT_VERSION` 自增）→ `git commit` → `git tag` → 推送
+
+> Android / Swift 只做版本号与 tag，构建产物（AAB / App Store 包）由 CI 按 tag 触发构建。
+
+**多项目规则：**
+
+- 扫描深度为仓库根下 3 层子目录，跳过 `node_modules` / `build` / 隐藏目录等
+- pnpm / npm workspaces 根（`pnpm-workspace.yaml`、`workspaces` 字段等）不作为发布项目
+- 仓库根项目的 tag 保持 `v{版本}`；子项目 tag 带目录名前缀，如 `packages/cli` → `cli-v0.1.1`、`android` → `android-v1.2.0`（互不冲突，也不影响 `changelog` 命令按 `v*` 解析）
 
 ```bash
 # 交互式选择递增类型（patch/minor/major，展示版本预览）
 scx-void release
 
-# 直接指定递增类型
-scx-void release --patch     # 1.2.3 → 1.2.4
-scx-void release --minor     # 1.2.3 → 1.3.0
-scx-void release --major     # 1.2.3 → 2.0.0
+# 在子项目目录内执行，自动选中该项目
+cd packages/cli && scx-void release --patch
+
+# 多项目仓库中按目录或类型指定
+scx-void release --path packages/cli --patch
+scx-void release --type android --patch
 
 # 演练模式：只打印将执行的步骤，不修改任何文件
 scx-void release --patch --dry-run
-
-# 强制指定项目类型（缺省自动检测）
-scx-void release --type tauri --patch
 
 # 跳过推送 / 跳过 npm 发布
 scx-void release --patch --no-push
@@ -228,18 +237,19 @@ scx-void release --patch --no-publish
 | 参数 | 缩写 | 说明 |
 |------|------|------|
 | `--patch` / `--minor` / `--major` | - | 版本递增类型（三选一，缺省交互选择） |
-| `--type` | `-t` | 项目类型 `node` / `tauri`（缺省自动检测） |
+| `--type` | `-t` | 项目类型 `node` / `tauri` / `android` / `swift`（支持别名 `kotlin`、`macos`） |
+| `--path` | - | 指定项目目录（多项目仓库；相对当前目录或仓库根） |
 | `--dry-run` | - | 演练模式，不实际执行 |
 | `--yes` | `-y` | 跳过发布确认（npm 发布询问也按默认"发布"处理） |
 | `--no-push` | - | 跳过 git push |
 | `--publish` | - | 发布到 npm（与 `--no-publish` 互斥） |
 | `--no-publish` | - | 跳过 npm publish（发布由 GitHub CI 完成的项目用） |
 
-> Node 项目未指定 `--publish` / `--no-publish` 时会交互询问"是否发布到 npm"；Tauri 项目不涉及 npm 发布。
+> Node 项目未指定 `--publish` / `--no-publish` 时会交互询问"是否发布到 npm"；其余项目类型不涉及 npm 发布。多个项目且无法交互（`--yes` / `--dry-run`）时会列出候选并提示用 `--path` 指定。
 
-**前置条件：** 当前目录为 git 仓库、工作区干净、目标 tag（`v{新版本}`）不存在；本地执行 npm publish 时要求非 `private` 且已安装 npm（走 CI 发布的 `--no-publish` 项目不受此限制）。发布失败时会列出已完成步骤与手动补做命令，不会自动回滚。
+**前置条件：** git 仓库、工作区干净、目标 tag 不存在；本地执行 npm publish 时要求非 `private` 且已安装 npm（走 CI 发布的 `--no-publish` 项目不受此限制）。发布失败时会列出已完成步骤与手动补做命令，不会自动回滚。
 
-> Tauri 项目中 `tauri.conf.json` 的 `version` 若为 `"../package.json"` 引用形式则自动跳过（以 `package.json` 为版本源）；`src-tauri/Cargo.lock` 不会更新，下次构建时自动同步。
+> Tauri 项目中 `tauri.conf.json` 的 `version` 若为 `"../package.json"` 引用形式则自动跳过（以 `package.json` 为版本源）；`src-tauri/Cargo.lock` 不会更新，下次构建时自动同步。Android 项目需 `settings.gradle(.kts)` 且某模块声明 `com.android.application` 插件，`versionName` 为字面量（不支持变量引用）。
 
 ### `changelog` — 生成 / 更新 CHANGELOG
 

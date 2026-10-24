@@ -1,12 +1,16 @@
-use super::git;
-use super::{ReleaseContext, ReleaseStep};
+use super::{rel_path, DetectedProject, ReleaseContext, ReleaseStep};
 use crate::errors::ScxVoidError;
 use std::path::Path;
 
-pub fn plan(cwd: &Path, ctx: &ReleaseContext) -> Result<Vec<ReleaseStep>, ScxVoidError> {
-    let src_tauri = cwd.join("src-tauri");
+pub fn plan(
+    root: &Path,
+    project: &DetectedProject,
+    ctx: &ReleaseContext,
+) -> Result<Vec<ReleaseStep>, ScxVoidError> {
+    let dir = project.rel_dir.as_str();
+    let project_dir = root.join(dir);
     for file in ["tauri.conf.json", "Cargo.toml"] {
-        let path = src_tauri.join(file);
+        let path = project_dir.join("src-tauri").join(file);
         if !path.exists() {
             return Err(ScxVoidError::ReleaseProjectNotDetected(format!(
                 "Tauri 项目缺少 {}",
@@ -15,34 +19,19 @@ pub fn plan(cwd: &Path, ctx: &ReleaseContext) -> Result<Vec<ReleaseStep>, ScxVoi
         }
     }
 
-    let tag = format!("v{}", ctx.new_version);
-    if git::tag_exists(cwd, &tag)? {
-        return Err(ScxVoidError::TagAlreadyExists(tag));
-    }
-    if !ctx.dry_run && !ctx.no_push && !git::has_remote(cwd)? {
-        return Err(ScxVoidError::GitRemoteMissing);
-    }
-
-    let branch = git::current_branch(cwd)?;
-    let mut steps = vec![
-        ReleaseStep::BumpTauriVersion {
-            new_version: ctx.new_version.clone(),
-        },
-        ReleaseStep::GitAdd {
-            paths: vec![
-                "package.json".to_string(),
-                "src-tauri/tauri.conf.json".to_string(),
-                "src-tauri/Cargo.toml".to_string(),
-            ],
-        },
-        ReleaseStep::GitCommit {
-            message: format!("chore: release {}", tag),
-        },
-        ReleaseStep::GitTag { tag: tag.clone() },
-    ];
-    if !ctx.no_push {
-        steps.push(ReleaseStep::GitPush { branch });
-        steps.push(ReleaseStep::GitPushTag { tag });
-    }
+    let branch = super::git_precheck(root, ctx)?;
+    let mut steps = vec![ReleaseStep::BumpTauriVersion {
+        dir: dir.to_string(),
+        new_version: ctx.new_version.clone(),
+    }];
+    steps.extend(super::common_git_steps(
+        vec![
+            rel_path(dir, "package.json"),
+            rel_path(dir, "src-tauri/tauri.conf.json"),
+            rel_path(dir, "src-tauri/Cargo.toml"),
+        ],
+        ctx,
+        &branch,
+    ));
     Ok(steps)
 }

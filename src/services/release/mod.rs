@@ -1,27 +1,100 @@
+pub mod android;
 pub mod detect;
 pub mod git;
 pub mod node;
+pub mod swift;
 pub mod tauri;
 pub mod version;
 
-pub use detect::ProjectKind;
+pub use detect::{DetectedProject, ProjectKind};
 pub use version::BumpKind;
 
 use crate::errors::ScxVoidError;
+use semver::Version;
 use std::path::Path;
 
 pub struct ReleaseContext {
     pub new_version: String,
+    /// 本次发布的 git tag；多项目仓库的子项目带目录前缀（如 desktop-v1.2.0）
+    pub tag: String,
     pub dry_run: bool,
     pub no_push: bool,
     pub no_publish: bool,
 }
 
+/// 拼接仓库根相对路径（"." 表示根项目）
+pub fn rel_path(dir: &str, file: &str) -> String {
+    if dir == "." {
+        file.to_string()
+    } else {
+        format!("{}/{}", dir, file)
+    }
+}
+
+/// 读取项目当前版本：Node/Tauri 读 package.json，Android 读 versionName，Swift 读 MARKETING_VERSION
+pub fn read_current_version(root: &Path, project: &DetectedProject) -> Result<Version, ScxVoidError> {
+    match project.kind {
+        ProjectKind::Node | ProjectKind::Tauri => {
+            version::read_package_version(&root.join(&project.rel_dir))
+        }
+        ProjectKind::Android => {
+            let file = project.manifest.as_deref().unwrap_or_default();
+            android::read_version(&root.join(file))
+        }
+        ProjectKind::Swift => {
+            let file = project.manifest.as_deref().unwrap_or_default();
+            swift::read_version(&root.join(file))
+        }
+    }
+}
+
+/// 各项目 plan 的公共前置检查：tag 冲突、remote 存在性；返回当前分支
+fn git_precheck(root: &Path, ctx: &ReleaseContext) -> Result<String, ScxVoidError> {
+    if git::tag_exists(root, &ctx.tag)? {
+        return Err(ScxVoidError::TagAlreadyExists(ctx.tag.clone()));
+    }
+    if !ctx.dry_run && !ctx.no_push && !git::has_remote(root)? {
+        return Err(ScxVoidError::GitRemoteMissing);
+    }
+    git::current_branch(root)
+}
+
+/// release commit → tag → 推送 的公共收尾步骤
+fn common_git_steps(paths: Vec<String>, ctx: &ReleaseContext, branch: &str) -> Vec<ReleaseStep> {
+    let mut steps = vec![
+        ReleaseStep::GitAdd { paths },
+        ReleaseStep::GitCommit {
+            message: format!("chore: release {}", ctx.tag),
+        },
+        ReleaseStep::GitTag { tag: ctx.tag.clone() },
+    ];
+    if !ctx.no_push {
+        steps.push(ReleaseStep::GitPush {
+            branch: branch.to_string(),
+        });
+        steps.push(ReleaseStep::GitPushTag { tag: ctx.tag.clone() });
+    }
+    steps
+}
+
 pub enum ReleaseStep {
     BumpNodeVersion {
+        /// 项目目录（相对仓库根）
+        dir: String,
         new_version: String,
     },
     BumpTauriVersion {
+        dir: String,
+        new_version: String,
+    },
+    BumpAndroidVersion {
+        /// 应用模块构建脚本（相对仓库根）
+        file: String,
+        new_version: String,
+    },
+    BumpSwiftVersion {
+        /// project.pbxproj（相对仓库根）
+        file: String,
         new_version: String,
     },
     GitAdd {
@@ -39,34 +112,60 @@ pub enum ReleaseStep {
     GitPushTag {
         tag: String,
     },
-    NpmPublish,
+    NpmPublish {
+        dir: String,
+    },
 }
 
 impl ReleaseStep {
     pub fn describe(&self) -> String {
         match self {
-            Self::BumpNodeVersion { new_version } => {
-                format!("更新 package.json 版本为 {}", new_version)
+            Self::BumpNodeVersion { dir, new_version } => {
+                format!("更新 {} 版本为 {}", rel_path(dir, "package.json"), new_version)
             }
-            Self::BumpTauriVersion { new_version } => format!(
-                "同步更新 package.json / tauri.conf.json / Cargo.toml 版本为 {}",
-                new_version
-            ),
+            Self::BumpTauriVersion { dir, new_version } => {
+                if dir == "." {
+                    format!("同步更新 package.json / tauri.conf.json / Cargo.toml 版本为 {}", new_version)
+                } else {
+                    format!(
+                        "同步更新 {} 下 package.json / tauri.conf.json / Cargo.toml 版本为 {}",
+                        dir, new_version
+                    )
+                }
+            }
+            Self::BumpAndroidVersion { file, new_version } => {
+                format!("更新 {} 的 versionName 为 {}（versionCode 自增）", file, new_version)
+            }
+            Self::BumpSwiftVersion { file, new_version } => {
+                format!(
+                    "更新 {} 的 MARKETING_VERSION 为 {}（CURRENT_PROJECT_VERSION 自增）",
+                    file, new_version
+                )
+            }
             Self::GitAdd { paths } => format!("git add {}", paths.join(" ")),
             Self::GitCommit { message } => format!("git commit -m \"{}\"", message),
             Self::GitTag { tag } => format!("git tag {}", tag),
             Self::GitPush { branch } => format!("git push origin {}", branch),
             Self::GitPushTag { tag } => format!("git push origin {}", tag),
-            Self::NpmPublish => "npm publish".to_string(),
+            Self::NpmPublish { dir } => {
+                if dir == "." {
+                    "npm publish".to_string()
+                } else {
+                    format!("npm publish（在 {} 目录执行）", dir)
+                }
+            }
         }
     }
 
     pub fn execute(&self, cwd: &Path) -> Result<(), ScxVoidError> {
         match self {
-            Self::BumpNodeVersion { new_version } => version::write_package_version(cwd, new_version),
-            Self::BumpTauriVersion { new_version } => {
-                version::write_package_version(cwd, new_version)?;
-                let src_tauri = cwd.join("src-tauri");
+            Self::BumpNodeVersion { dir, new_version } => {
+                version::write_package_version(&cwd.join(dir), new_version)
+            }
+            Self::BumpTauriVersion { dir, new_version } => {
+                let project_dir = cwd.join(dir);
+                version::write_package_version(&project_dir, new_version)?;
+                let src_tauri = project_dir.join("src-tauri");
                 let conf_updated = version::write_tauri_conf_version(&src_tauri, new_version)?;
                 version::write_cargo_toml_version(&src_tauri, new_version)?;
                 if !conf_updated {
@@ -74,6 +173,12 @@ impl ReleaseStep {
                 }
                 println!("  提示: src-tauri/Cargo.lock 未更新，下次构建时自动同步");
                 Ok(())
+            }
+            Self::BumpAndroidVersion { file, new_version } => {
+                android::write_version(&cwd.join(file), new_version)
+            }
+            Self::BumpSwiftVersion { file, new_version } => {
+                swift::write_version(&cwd.join(file), new_version)
             }
             Self::GitAdd { paths } => {
                 let refs: Vec<&str> = paths.iter().map(|s| s.as_str()).collect();
@@ -94,9 +199,9 @@ impl ReleaseStep {
             Self::GitTag { tag } => git::create_tag(cwd, tag),
             Self::GitPush { branch } => git::push_branch(cwd, branch),
             Self::GitPushTag { tag } => git::push_tag(cwd, tag),
-            Self::NpmPublish => {
+            Self::NpmPublish { dir } => {
                 let output = duct::cmd("npm", &["publish"])
-                    .dir(cwd)
+                    .dir(cwd.join(dir))
                     .run()
                     .map_err(|e| ScxVoidError::GitCommandFailed {
                         command: "npm publish".to_string(),
