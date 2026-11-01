@@ -55,6 +55,13 @@ pub async fn run_release(args: ReleaseArgs) -> Result<(), ScxVoidError> {
     release::common_preflight(&root)?;
 
     let projects = release::detect::scan_projects(&root)?;
+    if projects.len() > 1 {
+        println!("检测到 {} 个可发布项目:", projects.len());
+        for (i, p) in projects.iter().enumerate() {
+            println!("  {}. {}  {}", i + 1, p.kind.as_str(), p.display_path());
+        }
+        println!();
+    }
     let project = select_project(&root, &projects, &cwd, &args)?;
     println!("目标项目: {}（{}）", project.kind.as_str(), project.display_path());
 
@@ -130,7 +137,9 @@ pub async fn run_release(args: ReleaseArgs) -> Result<(), ScxVoidError> {
     Ok(())
 }
 
-/// 定位要发布的项目：--path 显式指定 > --type 过滤 > 当前目录所在项目 > 交互选择
+/// 定位要发布的项目：--path 显式指定 > --type 过滤 > 交互选择 / 自动选中。
+/// 交互模式下检测到多个项目时始终列出候选（当前目录所在项目默认高亮）；
+/// --yes / --dry-run 无法交互，当前目录所在项目自动选中，否则按唯一性或报错
 fn select_project(
     root: &Path,
     projects: &[DetectedProject],
@@ -165,44 +174,51 @@ fn select_project(
         projects.to_vec()
     };
 
-    // 当前目录位于某项目内时直接选中（最深者优先，与在项目目录内执行的惯例一致）
     let cwd_abs = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
-    if let Some(best) = candidates
+    // 当前目录所在项目（最深者优先）
+    let containing = candidates
         .iter()
-        .filter(|p| cwd_abs.starts_with(root.join(&p.rel_dir)))
-        .max_by_key(|p| p.rel_dir.len())
-    {
-        return Ok(best.clone());
+        .enumerate()
+        .filter(|(_, p)| cwd_abs.starts_with(root.join(&p.rel_dir)))
+        .max_by_key(|(_, p)| p.rel_dir.len());
+
+    // 非交互（--yes / --dry-run）：所在项目直接选中，避免脚本中断
+    if args.yes || args.dry_run {
+        if let Some((_, p)) = containing {
+            return Ok(p.clone());
+        }
+        return match candidates.len() {
+            1 => Ok(candidates.into_iter().next().unwrap()),
+            _ => Err(ambiguous_error(&candidates)),
+        };
     }
 
     match candidates.len() {
         1 => Ok(candidates.into_iter().next().unwrap()),
         _ => {
-            // --yes / --dry-run 无法交互，列出候选并提示用 --path 指定
-            if args.yes || args.dry_run {
-                let list = candidates
-                    .iter()
-                    .map(|p| format!("  {}（{}）", p.kind.as_str(), p.display_path()))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                return Err(ScxVoidError::ReleaseProjectNotDetected(format!(
-                    "检测到多个项目，请用 --path 指定:\n{}",
-                    list
-                )));
-            }
             let items: Vec<String> = candidates
                 .iter()
                 .map(|p| format!("{}  {}", p.kind.as_str(), p.display_path()))
                 .collect();
+            let default = containing.map(|(i, _)| i).unwrap_or(0);
             let selected = Select::new()
                 .with_prompt("选择要发布的项目")
                 .items(&items)
-                .default(0)
+                .default(default)
                 .interact()
                 .map_err(|e| ScxVoidError::GeneralError(e.to_string()))?;
             Ok(candidates.into_iter().nth(selected).unwrap())
         }
     }
+}
+
+fn ambiguous_error(candidates: &[DetectedProject]) -> ScxVoidError {
+    let list = candidates
+        .iter()
+        .map(|p| format!("  {}（{}）", p.kind.as_str(), p.display_path()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    ScxVoidError::ReleaseProjectNotDetected(format!("检测到多个项目，请用 --path 指定:\n{}", list))
 }
 
 /// 解析 --path：路径即项目目录或其子目录时，选中包含它的（最深）项目

@@ -198,7 +198,7 @@ scx-void compress photo.jpg -q 75 --overwrite
 
 ### `release` — 版本发布
 
-支持**多项目（monorepo）仓库**：自动扫描仓库根目录与子目录，识别全部可发布项目；在项目目录内执行时直接选中该项目，在仓库根执行时按 `--type` 过滤或交互选择。
+支持**多项目（monorepo）仓库**：自动扫描仓库根目录与子目录，识别全部可发布项目。交互模式下检测到多个项目时列出全部候选供选择（当前目录所在项目默认高亮）；仅一个项目时自动选中；`--yes` / `--dry-run` 非交互时自动选中当前目录所在项目，无法确定时报错并提示 `--path`。
 
 - **Node.js CLI 项目**：更新 `package.json` 版本 → `git commit` → `git tag` → 推送 → `npm publish`
 - **Tauri V2 项目**：同步更新 `package.json` / `src-tauri/tauri.conf.json` / `src-tauri/Cargo.toml` → `git commit` → `git tag` → 推送
@@ -209,15 +209,15 @@ scx-void compress photo.jpg -q 75 --overwrite
 
 **多项目规则：**
 
-- 扫描深度为仓库根下 3 层子目录，跳过 `node_modules` / `build` / 隐藏目录等
-- pnpm / npm workspaces 根（`pnpm-workspace.yaml`、`workspaces` 字段等）不作为发布项目
+- 扫描深度为仓库根下 3 层子目录，跳过 `node_modules` / `build` / 隐藏目录等，以及 `tests` / `fixtures` / `examples` / `docs` 等测试示例目录
+- pnpm / npm workspaces 根（`pnpm-workspace.yaml`、`workspaces` 字段等）在存在其他子项目时不作为发布项目；仓库内只有根包时（单包仓库配 pnpm-workspace.yaml）仍以根包为准
 - 仓库根项目的 tag 保持 `v{版本}`；子项目 tag 带目录名前缀，如 `packages/cli` → `cli-v0.1.1`、`android` → `android-v1.2.0`（互不冲突，也不影响 `changelog` 命令按 `v*` 解析）
 
 ```bash
-# 交互式选择递增类型（patch/minor/major，展示版本预览）
+# 交互式选择项目（多项目时列出候选）与递增类型（patch/minor/major，展示版本预览）
 scx-void release
 
-# 在子项目目录内执行，自动选中该项目
+# 在子项目目录内执行：唯一项目或 --yes 时自动选中该项目
 cd packages/cli && scx-void release --patch
 
 # 多项目仓库中按目录或类型指定

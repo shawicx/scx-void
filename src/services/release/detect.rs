@@ -19,6 +19,26 @@ const SKIP_DIRS: &[&str] = &[
     "DerivedData",
 ];
 
+/// 测试与示例类目录：其中的 package.json 等多为 fixture，不作为可发布项目
+const NON_PROJECT_DIRS: &[&str] = &[
+    "tests",
+    "test",
+    "__tests__",
+    "spec",
+    "e2e",
+    "fixtures",
+    "examples",
+    "docs",
+];
+
+fn is_skipped_dir(name: &str) -> bool {
+    name.starts_with('.')
+        || SKIP_DIRS
+            .iter()
+            .chain(NON_PROJECT_DIRS)
+            .any(|s| s.eq_ignore_ascii_case(name))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProjectKind {
     Node,
@@ -119,7 +139,7 @@ fn scan_dir(
     subdirs.sort();
     for path in subdirs {
         let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        if name.starts_with('.') || SKIP_DIRS.iter().any(|s| s.eq_ignore_ascii_case(name)) {
+        if is_skipped_dir(name) {
             continue;
         }
         scan_dir(root, &path, depth + 1, out)?;
@@ -304,6 +324,35 @@ mod tests {
             swift.manifest.as_deref(),
             Some("MacApp/MyApp.xcodeproj/project.pbxproj")
         );
+    }
+
+    #[test]
+    fn scan_ignores_test_fixture_projects() {
+        let tmp = TempDir::new().unwrap();
+        // 单包仓库：根 package.json + pnpm-workspace.yaml，tests/fixtures 下有缺少
+        // version 字段的假项目（曾导致真根包被 workspace 规则剔除、fixture 被误选）
+        write(&tmp.path().join("pnpm-workspace.yaml"), "packages:\n  - tests/fixtures/*\n");
+        write(
+            &tmp.path().join("package.json"),
+            "{\"name\":\"app\",\"version\":\"0.2.2\"}",
+        );
+        write(
+            &tmp.path().join("tests/fixtures/sample-project/package.json"),
+            "{\"name\":\"sample-project\"}",
+        );
+        write(
+            &tmp.path().join("examples/demo/package.json"),
+            "{\"name\":\"demo\",\"version\":\"1.0.0\"}",
+        );
+        write(
+            &tmp.path().join("docs/site/package.json"),
+            "{\"name\":\"site\",\"version\":\"1.0.0\"}",
+        );
+
+        let projects = scan_projects(tmp.path()).unwrap();
+        assert_eq!(projects.len(), 1);
+        assert_eq!(projects[0].kind, ProjectKind::Node);
+        assert_eq!(projects[0].rel_dir, ".");
     }
 
     #[test]

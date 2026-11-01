@@ -508,3 +508,40 @@ fn test_release_path_outside_repo_fails() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("不在仓库内"));
 }
+
+/// 单包 pnpm 仓库：根 package.json + pnpm-workspace.yaml + tests/fixtures 假项目。
+/// 假项目不应被扫描为发布目标（曾导致误选 fixture 并报"缺少 version 字段"）
+#[test]
+fn test_release_ignores_fixture_and_selects_root_package() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("pnpm-workspace.yaml"), "packages: []\n").unwrap();
+    fs::write(
+        root.join("package.json"),
+        "{\n  \"name\": \"app\",\n  \"version\": \"0.2.2\",\n  \"bin\": { \"app\": \"./bin.js\" }\n}\n",
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("tests/fixtures/sample-project")).unwrap();
+    fs::write(
+        root.join("tests/fixtures/sample-project/package.json"),
+        "{\n  \"name\": \"sample-project\"\n}\n",
+    )
+    .unwrap();
+    run_git(root, &["init"]);
+    run_git(root, &["add", "."]);
+    run_git(root, &["commit", "-m", "init"]);
+
+    let output = create_cmd()
+        .current_dir(root)
+        .args(["release", "--no-publish", "--patch", "--dry-run"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("目标项目: Node.js CLI（.）"),
+        "应选中根包而非 fixture:\n{}",
+        stdout
+    );
+    assert!(stdout.contains("0.2.2 → 0.2.3"), "{}", stdout);
+}
