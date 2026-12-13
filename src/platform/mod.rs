@@ -2,6 +2,8 @@ pub mod macos;
 pub mod windows;
 
 use macos::MacosPlatform;
+#[cfg(target_os = "windows")]
+use windows::WindowsPlatform;
 
 #[allow(dead_code)]
 pub trait SystemOps {

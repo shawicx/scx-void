@@ -264,3 +264,9 @@ impl From<serde_json::Error> for ScxVoidError {
         }
     }
 }
+
+impl From<crate::services::bench::config::ConfigError> for ScxVoidError {
+    fn from(err: crate::services::bench::config::ConfigError) -> Self {
+        ScxVoidError::FileSystemError(err.to_string())
+    }
+}

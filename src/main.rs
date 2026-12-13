@@ -76,6 +76,12 @@ enum Commands {
         #[command(subcommand)]
         command: cli::ChangelogSubCommands,
     },
+    /// Ollama 本地模型基准测试（交互式：选模型、选题库、出报告）
+    Bench {
+        /// 查看/初始化全局配置文件
+        #[arg(long = "config")]
+        config: bool,
+    },
     #[cfg(feature = "audio")]
     /// 音频转录相关命令
     Audio {
@@ -134,6 +140,17 @@ async fn main() {
         }
         Commands::Changelog { command } => {
             if let Err(e) = cli::run_changelog(command).await {
+                eprintln!("Error: {}", e);
+                std::process::exit(1);
+            }
+        }
+        Commands::Bench { config } => {
+            let cmd = if config {
+                cli::BenchCommand::Config
+            } else {
+                cli::BenchCommand::Run
+            };
+            if let Err(e) = cli::run_bench_command(cmd).await {
                 eprintln!("Error: {}", e);
                 std::process::exit(1);
             }
