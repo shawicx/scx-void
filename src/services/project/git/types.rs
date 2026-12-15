@@ -11,6 +11,7 @@ pub enum ProjectType {
     Rust,
     Python,
     GoCli,
+    Gpui,
 }
 
 #[allow(dead_code)]
@@ -28,6 +29,7 @@ impl ProjectType {
             ProjectType::Rust => "Rust".to_string(),
             ProjectType::Python => "Python".to_string(),
             ProjectType::GoCli => "Go CLI".to_string(),
+            ProjectType::Gpui => "GPUI".to_string(),
         }
     }
 
@@ -44,6 +46,7 @@ impl ProjectType {
             ProjectType::Rust => "rust".to_string(),
             ProjectType::Python => "python".to_string(),
             ProjectType::GoCli => "go-cli".to_string(),
+            ProjectType::Gpui => "gpui".to_string(),
         }
     }
 
@@ -62,6 +65,7 @@ impl ProjectType {
             ProjectType::Rust => "rust",
             ProjectType::Python => "python",
             ProjectType::GoCli => "go-cli",
+            ProjectType::Gpui => "gpui",
         }
     }
 
@@ -78,6 +82,7 @@ impl ProjectType {
             "rust" => Some(Self::Rust),
             "python" => Some(Self::Python),
             "go-cli" => Some(Self::GoCli),
+            "gpui" => Some(Self::Gpui),
             _ => None,
         }
     }
@@ -201,6 +206,7 @@ mod tests {
         assert_eq!(ProjectType::Rust.identifier(), "rust");
         assert_eq!(ProjectType::Python.identifier(), "python");
         assert_eq!(ProjectType::GoCli.identifier(), "go-cli");
+        assert_eq!(ProjectType::Gpui.identifier(), "gpui");
     }
 
     #[test]
@@ -224,6 +230,7 @@ mod tests {
         assert_eq!(ProjectType::Rust.ai_rule_template_name(), "rust");
         assert_eq!(ProjectType::Python.ai_rule_template_name(), "python");
         assert_eq!(ProjectType::GoCli.ai_rule_template_name(), "go-cli");
+        assert_eq!(ProjectType::Gpui.ai_rule_template_name(), "gpui");
     }
 
     #[test]
@@ -267,6 +274,10 @@ mod tests {
         assert_eq!(
             ProjectType::from_ai_rule_id("go-cli"),
             Some(ProjectType::GoCli)
+        );
+        assert_eq!(
+            ProjectType::from_ai_rule_id("gpui"),
+            Some(ProjectType::Gpui)
         );
     }
 

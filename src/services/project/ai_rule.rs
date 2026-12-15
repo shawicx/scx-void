@@ -29,6 +29,7 @@ impl AiRuleService {
             ProjectType::Rust => include_str!("../../../assets/templates/ai_rule/rust.md"),
             ProjectType::Python => include_str!("../../../assets/templates/ai_rule/python.md"),
             ProjectType::GoCli => include_str!("../../../assets/templates/ai_rule/go-cli.md"),
+            ProjectType::Gpui => include_str!("../../../assets/templates/ai_rule/gpui.md"),
         };
         Ok(format!("{}\n\n---\n\n{}", base, stack))
     }
@@ -138,6 +139,7 @@ mod tests {
             ProjectType::Rust,
             ProjectType::Python,
             ProjectType::GoCli,
+            ProjectType::Gpui,
         ];
 
         for stack in stacks {
@@ -185,5 +187,10 @@ mod tests {
         // Go CLI 必须提到 go.mod
         let go_cli = service.render(ProjectType::GoCli).unwrap();
         assert!(go_cli.contains("go.mod"));
+
+        // GPUI 必须提到 Entity / Context 核心模型
+        let gpui = service.render(ProjectType::Gpui).unwrap();
+        assert!(gpui.contains("Entity"));
+        assert!(gpui.contains("Context"));
     }
 }

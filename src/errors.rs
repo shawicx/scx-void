@@ -123,7 +123,7 @@ impl std::fmt::Display for ScxVoidError {
             ScxVoidError::UnknownStackType(id) => {
                 write!(
                     f,
-                    "未知的技术栈类型 '{}'。可用类型：vue3, react, nextjs, node-cli, nestjs, tauri, java",
+                    "未知的技术栈类型 '{}'。可用类型：vue3, react, nextjs, node-cli, nestjs, tauri, java, rust, python, go-cli, gpui",
                     id
                 )
             }

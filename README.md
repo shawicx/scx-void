@@ -95,6 +95,7 @@ scx-void project ai-rule -t vue3 -f
 | `rust` | Rust | Rust (Cargo) |
 | `python` | Python | uv / poetry / pip |
 | `go-cli` | Go CLI | Go 语言 CLI（Go Modules + cobra/urfave-cli） |
+| `gpui` | GPUI | GPUI 桌面应用（Rust + GPU UI，含 gpui-kit 组件库约定） |
 
 > 前端相关栈（vue3 / react / nextjs / node-cli / nestjs）统一要求 `pnpm` + Node 22+。
 >

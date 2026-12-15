@@ -115,10 +115,31 @@ fn test_ai_rule_legacy_template_rejected() {
 }
 
 #[test]
+fn test_ai_rule_gpui_generates_file() {
+    let tmp = make_tempdir();
+
+    let mut cmd = create_cmd();
+    cmd.current_dir(tmp.path());
+    cmd.args(["project", "ai-rule", "-t", "gpui"]);
+    cmd.assert().success();
+
+    let agents = tmp.path().join("AGENTS.md");
+    assert!(agents.exists());
+
+    let content = fs::read_to_string(&agents).unwrap();
+    // base 段
+    assert!(content.contains("核心原则"));
+    // GPUI 段
+    assert!(content.contains("GPUI 项目规则"));
+    assert!(content.contains("Entity"));
+    assert!(content.contains("Context"));
+}
+
+#[test]
 fn test_ai_rule_all_stacks_generate() {
     let stacks = [
         "vue3", "react", "nextjs", "node-cli", "nestjs", "tauri", "java", "rust", "python",
-        "go-cli",
+        "go-cli", "gpui",
     ];
 
     for stack in &stacks {
