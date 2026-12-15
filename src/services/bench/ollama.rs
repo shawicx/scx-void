@@ -4,6 +4,7 @@ use std::time::Duration;
 use crate::errors::ScxVoidError;
 
 /// Ollama REST API 客户端（当前新版接口）
+#[derive(Clone)]
 pub struct OllamaClient {
     host: String,
     client: reqwest::Client,
@@ -115,7 +116,9 @@ impl OllamaClient {
             .get(format!("{}/api/tags", self.host))
             .send()
             .await
-            .map_err(|e| ScxVoidError::NetworkError(format!("无法连接 Ollama ({})：{}", self.host, e)))?;
+            .map_err(|e| {
+                ScxVoidError::NetworkError(format!("无法连接 Ollama ({})：{}", self.host, e))
+            })?;
 
         if !resp.status().is_success() {
             return Err(ScxVoidError::NetworkError(format!(
@@ -180,7 +183,8 @@ impl OllamaClient {
         let mut last: Option<GenerateResponse> = None;
 
         while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|e| ScxVoidError::NetworkError(format!("读取响应失败: {}", e)))?;
+            let chunk =
+                chunk.map_err(|e| ScxVoidError::NetworkError(format!("读取响应失败: {}", e)))?;
             let text = String::from_utf8_lossy(&chunk);
 
             for line in text.lines() {
@@ -188,8 +192,9 @@ impl OllamaClient {
                 if line.is_empty() {
                     continue;
                 }
-                let parsed: GenerateResponse = serde_json::from_str(line)
-                    .map_err(|e| ScxVoidError::NetworkError(format!("解析响应失败: {} (line: {})", e, line)))?;
+                let parsed: GenerateResponse = serde_json::from_str(line).map_err(|e| {
+                    ScxVoidError::NetworkError(format!("解析响应失败: {} (line: {})", e, line))
+                })?;
 
                 if let Some(err) = parsed.error.clone() {
                     return Err(ScxVoidError::NetworkError(format!("Ollama 错误: {}", err)));
@@ -203,7 +208,8 @@ impl OllamaClient {
             }
         }
 
-        let result = last.ok_or_else(|| ScxVoidError::NetworkError("未收到任何响应".to_string()))?;
+        let result =
+            last.ok_or_else(|| ScxVoidError::NetworkError("未收到任何响应".to_string()))?;
         // 返回完整累积文本（response 字段已覆盖单块），其余统计字段来自最后一块
         let mut final_resp = result;
         final_resp.response = full_text;

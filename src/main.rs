@@ -4,6 +4,7 @@ mod cli;
 mod errors;
 mod platform;
 mod services;
+mod tui;
 mod utils;
 
 #[derive(Parser)]
@@ -11,6 +12,10 @@ mod utils;
 #[command(version = env!("CARGO_PKG_VERSION"))]
 #[command(about = "用于项目管理和系统操作的多功能命令行工具", long_about = None)]
 struct Cli {
+    /// 禁用 TUI 界面（支持的命令回退为问答模式）
+    #[arg(long, global = true)]
+    no_tui: bool,
+
     #[command(subcommand)]
     command: Commands,
 }
@@ -93,6 +98,9 @@ enum Commands {
 #[tokio::main]
 async fn main() {
     let cli = Cli::parse();
+    if cli.no_tui {
+        tui::set_disabled(true);
+    }
 
     match cli.command {
         Commands::Project { command } => {

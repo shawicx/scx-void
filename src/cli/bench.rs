@@ -1,12 +1,15 @@
 use dialoguer::{Confirm, MultiSelect};
 use std::io::{self, Write};
 
+use tokio_util::sync::CancellationToken;
+
 use crate::errors::ScxVoidError;
 use crate::services::bench::config;
 use crate::services::bench::ollama::OllamaClient;
-use crate::services::bench::questions::{CATEGORIES, JudgeResult, builtin_questions};
+use crate::services::bench::questions::JudgeResult;
 use crate::services::bench::report;
-use crate::services::bench::runner::{QuestionProgress, run_bench};
+use crate::services::bench::runner::{run_bench, QuestionProgress};
+use crate::tui::{self, TuiRunError};
 
 /// bench 命令子命令
 #[derive(Debug)]
@@ -25,7 +28,10 @@ pub async fn run_bench_command(command: BenchCommand) -> Result<(), ScxVoidError
     }
 }
 
-/// 交互式基准测试主流程
+/// 交互式基准测试主流程。
+///
+/// TTY 终端下进入内嵌 TUI（选模型 → 选题库 → 运行 → 报告）；
+/// 非 TTY 或被 `--no-tui` 禁用时回退到问答模式（原 dialoguer 流程）。
 async fn run_interactive() -> Result<(), ScxVoidError> {
     // ① 加载配置
     let cfg = config::load_config()?;
@@ -40,26 +46,38 @@ async fn run_interactive() -> Result<(), ScxVoidError> {
     client.ping().await?;
     println!("连接成功");
 
-    // ③ 列出模型，交互多选
+    // ③ 列出模型
     let models = client.list_models().await?;
     if models.is_empty() {
         println!("本地没有已安装的模型，请先执行: ollama pull <模型名>");
         return Ok(());
     }
-
     println!();
-    let model_names: Vec<String> = models.iter().map(|m| m.name.clone()).collect();
-    let model_labels: Vec<String> = models
-        .iter()
-        .map(|m| {
-            let size = format_size(m.size);
-            match (&m.details.family, &m.details.parameter_size) {
-                (Some(fam), Some(ps)) => format!("{} ({}, {})", m.name, fam, ps),
-                _ => format!("{} ({})", m.name, size),
-            }
-        })
-        .collect();
 
+    // 模型与题库条目：TUI 与问答模式共用同一份数据
+    let entries = tui::bench::model_entries(&models);
+    let categories = tui::bench::category_entries(&cfg);
+
+    // TUI 路径：终端可用且未被 --no-tui 禁用时进入
+    if !tui::is_disabled() {
+        let input = tui::bench::BenchTuiInput {
+            host: cfg.host.clone(),
+            models: entries.clone(),
+            categories: categories.clone(),
+            default_categories: cfg.default_categories.clone(),
+        };
+        match tui::bench::run(input, cfg.clone(), client.clone()).await {
+            Ok(()) => return Ok(()),
+            // 非 TTY / 初始化失败：回退问答模式
+            Err(TuiRunError::Unavailable) => {}
+            Err(TuiRunError::Failed(e)) => {
+                return Err(ScxVoidError::GeneralError(format!("TUI 界面错误: {}", e)));
+            }
+        }
+    }
+
+    // ④ 问答模式：选择模型
+    let model_labels: Vec<String> = entries.iter().map(|m| m.label.clone()).collect();
     let selected = MultiSelect::new()
         .with_prompt("选择要测试的模型（空格选中，回车确认）")
         .items(&model_labels)
@@ -70,35 +88,17 @@ async fn run_interactive() -> Result<(), ScxVoidError> {
         println!("未选择模型，退出");
         return Ok(());
     }
-    let selected_models: Vec<String> = selected.iter().map(|i| model_names[*i].clone()).collect();
+    let selected_models: Vec<String> = selected.iter().map(|&i| entries[i].name.clone()).collect();
     println!();
 
-    // ④ 选择题库：内置类别 + 自定义题目
-    let builtin = builtin_questions();
-    let custom_qs: Vec<_> = cfg
-        .questions
-        .iter()
-        .map(config::custom_to_question)
-        .collect();
-
-    let mut categories: Vec<(String, String, usize)> = Vec::new(); // (key, label, count)
-    for cat in CATEGORIES {
-        let count = builtin.iter().filter(|q| q.category == cat.key).count();
-        categories.push((cat.key.to_string(), cat.label.to_string(), count));
-    }
-    if !custom_qs.is_empty() {
-        categories.push(("custom".to_string(), "自定义题目".to_string(), custom_qs.len()));
-    }
-
+    // ⑤ 问答模式：选择题库
     let cat_labels: Vec<String> = categories
         .iter()
-        .map(|(key, label, count)| format!("{} [{}] {} 题", label, key, count))
+        .map(|c| format!("{} [{}] {} 题", c.label, c.key, c.questions.len()))
         .collect();
-
-    // 默认勾选配置文件指定的类别
     let defaults: Vec<bool> = categories
         .iter()
-        .map(|(key, _, _)| cfg.default_categories.iter().any(|c| c == key))
+        .map(|c| cfg.default_categories.iter().any(|d| d == &c.key))
         .collect();
 
     let selected_cats = MultiSelect::new()
@@ -113,35 +113,39 @@ async fn run_interactive() -> Result<(), ScxVoidError> {
         return Ok(());
     }
 
-    // ⑤ 组装题目
+    // ⑥ 组装题目
     let mut questions = Vec::new();
     for &i in &selected_cats {
-        let (key, _, _) = &categories[i];
-        if key == "custom" {
-            questions.extend(custom_qs.iter().cloned());
-        } else {
-            questions.extend(
-                builtin
-                    .iter()
-                    .filter(|q| &q.category == key)
-                    .cloned(),
-            );
-        }
+        questions.extend(categories[i].questions.iter().cloned());
     }
-    println!("\n共 {} 道题，对 {} 个模型开始测试...", questions.len(), selected_models.len());
+    println!(
+        "\n共 {} 道题，对 {} 个模型开始测试...",
+        questions.len(),
+        selected_models.len()
+    );
     println!();
 
-    // ⑥ 执行
-    let results = run_bench(&cfg, &client, &selected_models, &questions, None, |progress| {
-        print_progress(&progress);
-    })
+    // ⑦ 执行（协作取消：Ctrl+C 触发取消并保留已完成题目，再次 Ctrl+C 直接退出）
+    let cancel = CancellationToken::new();
+    install_ctrl_c_watcher(cancel.clone());
+    let results = run_bench(
+        &cfg,
+        &client,
+        &selected_models,
+        &questions,
+        None,
+        &cancel,
+        |progress| {
+            print_progress(&progress);
+        },
+    )
     .await?;
 
-    // ⑦ 输出终端报告
+    // ⑧ 输出终端报告
     print!("\n{}", report::render_terminal_table(&results));
     io::stdout().flush().ok();
 
-    // ⑧ 询问是否保存报告
+    // ⑨ 询问是否保存报告
     if Confirm::new()
         .with_prompt("是否保存报告到 ~/.scx-void/bench-reports/？")
         .default(true)
@@ -157,6 +161,24 @@ async fn run_interactive() -> Result<(), ScxVoidError> {
     Ok(())
 }
 
+/// 问答模式下把 Ctrl+C 转为协作取消信号。
+///
+/// 原实现由 run_bench 内部监听 Ctrl+C；改为传入取消令牌后由本层转换，
+/// 第二次 Ctrl+C 直接退出进程作为兜底。
+fn install_ctrl_c_watcher(cancel: CancellationToken) {
+    tokio::spawn(async move {
+        let mut first = true;
+        while tokio::signal::ctrl_c().await.is_ok() {
+            if first {
+                first = false;
+                cancel.cancel();
+            } else {
+                std::process::exit(130);
+            }
+        }
+    });
+}
+
 /// 打印单题进度
 fn print_progress(progress: &QuestionProgress) {
     match progress {
@@ -166,15 +188,11 @@ fn print_progress(progress: &QuestionProgress) {
             total,
             question,
         } => {
-            print!(
-                "[{}/{}] {} #{} ",
-                index + 1,
-                total,
-                model,
-                question.name
-            );
+            print!("[{}/{}] {} #{} ", index + 1, total, model, question.name);
             io::stdout().flush().ok();
         }
+        // 问答模式保持逐行输出，忽略流式片段
+        QuestionProgress::Chunk { .. } => {}
         QuestionProgress::Finished {
             result,
             elapsed_secs,
@@ -213,17 +231,4 @@ fn show_or_init_config() -> Result<(), ScxVoidError> {
         println!("可在其中添加 [[question]] 自定义题目");
     }
     Ok(())
-}
-
-/// 字节数格式化
-fn format_size(bytes: u64) -> String {
-    const GB: u64 = 1024 * 1024 * 1024;
-    const MB: u64 = 1024 * 1024;
-    if bytes >= GB {
-        format!("{:.1} GB", bytes as f64 / GB as f64)
-    } else if bytes >= MB {
-        format!("{:.0} MB", bytes as f64 / MB as f64)
-    } else {
-        format!("{} B", bytes)
-    }
 }

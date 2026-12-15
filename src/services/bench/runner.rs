@@ -1,9 +1,11 @@
 use std::time::{Duration, Instant};
 
+use tokio_util::sync::CancellationToken;
+
 use crate::errors::ScxVoidError;
 use crate::services::bench::config::BenchConfig;
 use crate::services::bench::ollama::{GenerateOptions, GenerateRequest, OllamaClient};
-use crate::services::bench::questions::{BenchQuestion, JudgeResult, judge};
+use crate::services::bench::questions::{judge, BenchQuestion, JudgeResult};
 
 /// 单题执行结果
 #[derive(Debug, Clone)]
@@ -60,7 +62,11 @@ impl ModelResult {
 
     /// 平均生成速度（tokens/s）
     pub fn avg_tps(&self) -> Option<f64> {
-        let tps: Vec<f64> = self.outcomes.iter().filter_map(|o| o.tokens_per_second).collect();
+        let tps: Vec<f64> = self
+            .outcomes
+            .iter()
+            .filter_map(|o| o.tokens_per_second)
+            .collect();
         if tps.is_empty() {
             return None;
         }
@@ -78,24 +84,24 @@ impl ModelResult {
                     entry.1 += 1;
                 }
             } else {
-                map.push((
-                    key,
-                    if o.result == JudgeResult::Pass { 1 } else { 0 },
-                    1,
-                ));
+                map.push((key, if o.result == JudgeResult::Pass { 1 } else { 0 }, 1));
             }
         }
         map
     }
 }
 
-/// 执行基准测试：串行对每个模型跑全部题目
+/// 执行基准测试：串行对每个模型跑全部题目。
+///
+/// 取消通过 `cancel` 协作完成（原为内部监听 Ctrl+C，改由调用方注入，
+/// 便于 CLI 与 TUI 各自决定取消来源）；取消时保留已完成题目。
 pub async fn run_bench<F>(
     config: &BenchConfig,
     client: &OllamaClient,
     models: &[String],
     questions: &[BenchQuestion],
     num_predict: Option<i32>,
+    cancel: &CancellationToken,
     mut on_progress: F,
 ) -> Result<Vec<ModelResult>, ScxVoidError>
 where
@@ -127,13 +133,21 @@ where
                 }),
             };
 
+            // 流式片段转发给进度回调（问答模式忽略，TUI 用于实时预览）
+            let mut forward_chunk = |chunk: &str| {
+                on_progress(QuestionProgress::Chunk {
+                    model: model.clone(),
+                    text: chunk.to_string(),
+                });
+            };
+
             let result = tokio::select! {
-                // Ctrl+C 中止：保留已完成的题目
-                _ = tokio::signal::ctrl_c() => {
+                // 协作取消：中止当前题目，保留已完成的题目
+                _ = cancel.cancelled() => {
                     interrupted = true;
                     Err(ScxVoidError::NetworkError("用户中止".to_string()))
                 }
-                r = client.generate_stream(&request, timeout, |_| {}) => r,
+                r = client.generate_stream(&request, timeout, &mut forward_chunk) => r,
             };
 
             let elapsed = started.elapsed().as_secs_f64();
@@ -141,12 +155,13 @@ where
             match result {
                 Ok(resp) => {
                     let result = judge(q, &resp.response);
+                    let tokens_per_second = resp.tokens_per_second();
                     outcomes.push(QuestionOutcome {
                         question: q.clone(),
                         response: resp.response.clone(),
                         result: result.clone(),
                         elapsed_secs: elapsed,
-                        tokens_per_second: resp.tokens_per_second(),
+                        tokens_per_second,
                         prompt_tokens: resp.prompt_eval_count,
                         completion_tokens: resp.eval_count,
                     });
@@ -158,6 +173,7 @@ where
                         response: resp.response,
                         result,
                         elapsed_secs: elapsed,
+                        tokens_per_second,
                     });
                 }
                 Err(e) => {
@@ -178,6 +194,7 @@ where
                         total: questions.len(),
                         question: q.clone(),
                         reason: e.to_string(),
+                        elapsed_secs: elapsed,
                     });
 
                     if interrupted {
@@ -207,6 +224,7 @@ where
 }
 
 /// 进度回调事件
+#[derive(Debug)]
 pub enum QuestionProgress {
     /// 开始一题
     Started {
@@ -215,6 +233,8 @@ pub enum QuestionProgress {
         total: usize,
         question: BenchQuestion,
     },
+    /// 流式输出片段（每收到一块回调一次；供 TUI 实时展示回答预览）
+    Chunk { model: String, text: String },
     /// 完成一题
     Finished {
         model: String,
@@ -224,14 +244,16 @@ pub enum QuestionProgress {
         response: String,
         result: JudgeResult,
         elapsed_secs: f64,
+        tokens_per_second: Option<f64>,
     },
-    /// 一题失败（超时/错误）
+    /// 一题失败（超时/错误/取消）
     Failed {
         model: String,
         index: usize,
         total: usize,
         question: BenchQuestion,
         reason: String,
+        elapsed_secs: f64,
     },
 }
 #[cfg(test)]
@@ -358,6 +380,7 @@ mod tests {
             &["mock-model".to_string()],
             &questions,
             Some(10),
+            &CancellationToken::new(),
             |progress| {
                 if let QuestionProgress::Started { .. } = progress {
                     progress_count += 1;
@@ -372,6 +395,59 @@ mod tests {
         assert_eq!(results[0].total(), questions.len());
         assert_eq!(progress_count, questions.len());
         assert!(results[0].avg_latency().is_some());
+    }
+
+    /// 取消后应保留已完成题目：第 1 题正常完成，第 2 题记为“用户中止”
+    #[tokio::test]
+    async fn cancel_preserves_completed_outcomes() {
+        let host = spawn_mock_ollama();
+        let client = OllamaClient::new(&host);
+
+        let cfg = BenchConfig {
+            host: host.clone(),
+            timeout_secs: 5,
+            default_categories: vec!["math".to_string()],
+            questions: vec![],
+        };
+
+        let questions: Vec<_> = builtin_questions()
+            .into_iter()
+            .filter(|q| q.category == "math")
+            .collect();
+        assert!(questions.len() >= 2, "math 分类至少需要 2 题");
+
+        let cancel = CancellationToken::new();
+        let trigger = cancel.clone();
+        let mut started_count = 0usize;
+        let results = run_bench(
+            &cfg,
+            &client,
+            &["mock-model".to_string()],
+            &questions,
+            Some(10),
+            &cancel,
+            move |progress| {
+                if let QuestionProgress::Started { .. } = progress {
+                    started_count += 1;
+                    if started_count == 2 {
+                        trigger.cancel(); // 第二题开始时取消
+                    }
+                }
+            },
+        )
+        .await
+        .expect("执行失败");
+
+        assert!(results[0].interrupted);
+        assert_eq!(results[0].outcomes.len(), 2);
+        assert!(!matches!(
+            &results[0].outcomes[0].result,
+            JudgeResult::Unknown(r) if r.contains("用户中止")
+        ));
+        assert!(matches!(
+            &results[0].outcomes[1].result,
+            JudgeResult::Unknown(r) if r.contains("用户中止")
+        ));
     }
 }
 
@@ -407,13 +483,20 @@ mod real_ollama_tests {
             &[models[0].name.clone()],
             &questions,
             Some(32),
+            &CancellationToken::new(),
             |_| {},
         )
         .await
         .expect("执行失败");
 
         assert_eq!(results[0].total(), 1);
-        println!("模型 {} 回答: {:?}", models[0].name, results[0].outcomes[0].response);
-        println!("判分: {:?}, 耗时: {:.1}s", results[0].outcomes[0].result, results[0].outcomes[0].elapsed_secs);
+        println!(
+            "模型 {} 回答: {:?}",
+            models[0].name, results[0].outcomes[0].response
+        );
+        println!(
+            "判分: {:?}, 耗时: {:.1}s",
+            results[0].outcomes[0].result, results[0].outcomes[0].elapsed_secs
+        );
     }
 }

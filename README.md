@@ -283,6 +283,19 @@ scx-void changelog init -o docs/CHANGELOG.md
 
 **说明：** `update` 幂等——无新提交 / 新 tag 时不会修改文件；Unreleased 中已有条目按短哈希去重，手工编写的条目会原样保留。解析不出 semver 的 tag（如 `nightly`）不参与版本分割。文件不存在时 `update` 等价于 `init`。
 
+### `bench` — Ollama 本地模型基准测试
+
+交互式选择模型与题库，逐题测试后输出对比报告，可保存 Markdown 到 `~/.scx-void/bench-reports/`。
+
+```bash
+scx-void bench           # TTY 终端进入 TUI 界面（带过滤的多选、运行实时进度与回答预览、结果页）
+scx-void --no-tui bench  # 强制问答模式（非 TTY 环境自动回退问答）
+scx-void bench --config  # 查看/初始化全局配置文件（~/.scx-void/config.toml）
+```
+
+- TUI 快捷键：`space` 选中/取消、`tab` 全选可见、输入即过滤、`enter` 确认；运行中 `q` 停止并保留已完成结果；结果页 `↑↓` 切换模型、`s` 保存报告、`esc` 退出
+- 题库默认勾选配置中的类别，`[[question]]` 自定义题目会作为「自定义题目」类别出现
+
 ### `audio` — 音频转录（需启用 audio feature）
 
 ```bash

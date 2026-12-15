@@ -15,6 +15,7 @@ tokio = { version = "1.0", features = ["full"] }
 symphonia = { version = "0.5", features = ["aac", "isomp4"], optional = true }
 whisper-rs = { version = "0.10", optional = true }
 indicatif = "0.17"
+ratatui = "0.30"
 reqwest = { version = "0.11", features = ["stream", "blocking", "json"] }
 dirs = "5.0"
 futures-util = "0.3"
@@ -33,3 +34,5 @@ regex = "1.10"
 [dev-dependencies]
 assert_cmd = "2.0"
 predicates = "3.0"
+# 测试重建终端缓冲文本用（与 ratatui-core 锁定的 0.2.x 同源）
+unicode-width = "0.2"
