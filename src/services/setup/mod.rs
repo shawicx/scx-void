@@ -37,6 +37,19 @@ impl SetupService {
             .collect()
     }
 
+    /// 安装器名称列表（不执行检测子进程；检测用 detect_index 异步进行）
+    pub fn installer_names_only(&self) -> Vec<String> {
+        self.installers
+            .iter()
+            .map(|i| i.name().to_string())
+            .collect()
+    }
+
+    /// 检测指定下标的安装器是否已安装（阻塞子进程调用，供后台线程使用）
+    pub fn detect_index(&self, idx: usize) -> Option<String> {
+        self.installers.get(idx)?.is_installed()
+    }
+
     pub fn install_selected(&self, indices: &[usize]) -> Vec<Result<(), ScxVoidError>> {
         let mut results = Vec::new();
         for &idx in indices {

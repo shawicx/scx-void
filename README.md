@@ -103,7 +103,7 @@ scx-void project ai-rule -t vue3 -f
 
 ### `setup frontend` — 搭建前端开发环境
 
-交互式选择并安装前端开发工具。
+交互式选择并安装前端开发工具。TTY 终端下进入内嵌 TUI：各组件的检测状态（检测中/已安装版本）在后台并行检测并实时刷新，多选后回车开始安装（安装阶段回终端执行，日志直接输出）；非 TTY 或 `--no-tui` 时回退问答模式。
 
 ```bash
 scx-void setup frontend
@@ -215,8 +215,10 @@ scx-void compress photo.jpg -q 75 --overwrite
 - 仓库根项目的 tag 保持 `v{版本}`；子项目 tag 带目录名前缀，如 `packages/cli` → `cli-v0.1.1`、`android` → `android-v1.2.0`（互不冲突，也不影响 `changelog` 命令按 `v*` 解析）
 
 ```bash
-# 交互式选择项目（多项目时列出候选）与递增类型（patch/minor/major，展示版本预览）
+# 交互模式（TTY）进入单屏 TUI 确认页：项目切换、递增类型（实时预览版本与 tag）、npm 发布与推送开关，回车后回终端执行发布
 scx-void release
+
+# --yes / --dry-run 等非交互参数不进入 TUI，行为同前
 
 # 在子项目目录内执行：唯一项目或 --yes 时自动选中该项目
 cd packages/cli && scx-void release --patch

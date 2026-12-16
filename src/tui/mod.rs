@@ -7,6 +7,8 @@
 //! - 状态机/渲染均为纯逻辑，可在无终端环境下测试。
 
 pub mod bench;
+pub mod release;
+pub mod setup;
 pub mod widgets;
 
 use std::io::{self, IsTerminal};

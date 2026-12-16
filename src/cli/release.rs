@@ -1,5 +1,6 @@
 use crate::errors::ScxVoidError;
 use crate::services::release::{self, detect::DetectedProject, ProjectKind, ReleaseContext};
+use crate::tui::{self, TuiRunError};
 use clap::Args;
 use dialoguer::{Confirm, Select};
 use semver::Version;
@@ -55,6 +56,50 @@ pub async fn run_release(args: ReleaseArgs) -> Result<(), ScxVoidError> {
     release::common_preflight(&root)?;
 
     let projects = release::detect::scan_projects(&root)?;
+    if projects.is_empty() {
+        return Err(ScxVoidError::ReleaseProjectNotDetected(
+            "未检测到可发布项目（支持 node / tauri / android / swift，会自动扫描仓库子目录）"
+                .to_string(),
+        ));
+    }
+    let candidates = filter_candidates(&root, &projects, &cwd, &args)?;
+
+    // TUI 路径：交互模式下单屏确认发布选项（项目/递增类型/npm/推送）；
+    // git/npm 子进程在 TUI 退出后的正常终端执行
+    if !args.yes && !args.dry_run && !tui::is_disabled() {
+        let entries: Vec<tui::release::ProjectEntry> = candidates
+            .iter()
+            .map(|p| {
+                Ok(tui::release::ProjectEntry {
+                    project: p.clone(),
+                    current_version: release::read_current_version(&root, p)?,
+                })
+            })
+            .collect::<Result<Vec<_>, ScxVoidError>>()?;
+        let input = tui::release::ReleaseTuiInput {
+            projects: entries,
+            cwd_project: cwd_project_index(&root, &candidates, &cwd),
+            bump_default: bump_default_index(&args),
+            publish_default: !args.no_publish,
+            push_default: !args.no_push,
+        };
+        match tui::release::run(input).await {
+            Ok(Some(choice)) => {
+                execute_release(&root, &args, choice)?;
+                return Ok(());
+            }
+            Ok(None) => {
+                println!("已取消");
+                return Ok(());
+            }
+            // 非 TTY / 初始化失败：回退问答模式
+            Err(TuiRunError::Unavailable) => {}
+            Err(TuiRunError::Failed(e)) => {
+                return Err(ScxVoidError::GeneralError(format!("TUI 界面错误: {}", e)));
+            }
+        }
+    }
+
     if projects.len() > 1 {
         println!("检测到 {} 个可发布项目:", projects.len());
         for (i, p) in projects.iter().enumerate() {
@@ -62,8 +107,12 @@ pub async fn run_release(args: ReleaseArgs) -> Result<(), ScxVoidError> {
         }
         println!();
     }
-    let project = select_project(&root, &projects, &cwd, &args)?;
-    println!("目标项目: {}（{}）", project.kind.as_str(), project.display_path());
+    let project = select_project(&candidates, &root, &cwd, &args)?;
+    println!(
+        "目标项目: {}（{}）",
+        project.kind.as_str(),
+        project.display_path()
+    );
 
     let current = release::read_current_version(&root, &project)?;
     println!("当前版本: {}", current);
@@ -137,77 +186,140 @@ pub async fn run_release(args: ReleaseArgs) -> Result<(), ScxVoidError> {
     Ok(())
 }
 
-/// 定位要发布的项目：--path 显式指定 > --type 过滤 > 交互选择 / 自动选中。
-/// 交互模式下检测到多个项目时始终列出候选（当前目录所在项目默认高亮）；
-/// --yes / --dry-run 无法交互，当前目录所在项目自动选中，否则按唯一性或报错
-fn select_project(
+/// 执行 TUI 确认后的发布流程（--dry-run / --yes 不会进入 TUI，此路径恒为实际执行）
+fn execute_release(
+    root: &Path,
+    args: &ReleaseArgs,
+    choice: tui::release::ReleaseChoice,
+) -> Result<(), ScxVoidError> {
+    let new = release::version::bump(&choice.current_version, choice.bump);
+    let tag = choice.project.tag_for(&new);
+    println!(
+        "目标项目: {}（{}）",
+        choice.project.kind.as_str(),
+        choice.project.display_path()
+    );
+    println!("当前版本: {}", choice.current_version);
+    println!(
+        "目标版本: {} → {}（tag: {}）",
+        choice.current_version, new, tag
+    );
+
+    let no_publish = if choice.project.kind == ProjectKind::Node {
+        !choice.publish
+    } else {
+        true
+    };
+    let ctx = ReleaseContext {
+        new_version: new.to_string(),
+        tag: tag.clone(),
+        dry_run: args.dry_run,
+        no_push: !choice.push,
+        no_publish,
+    };
+    let steps = match choice.project.kind {
+        ProjectKind::Node => release::node::plan(root, &choice.project, &ctx)?,
+        ProjectKind::Tauri => release::tauri::plan(root, &choice.project, &ctx)?,
+        ProjectKind::Android => release::android::plan(root, &choice.project, &ctx)?,
+        ProjectKind::Swift => release::swift::plan(root, &choice.project, &ctx)?,
+    };
+    release::execute_steps(&steps, root, args.dry_run)?;
+    println!("\n发布完成: {}", tag);
+    Ok(())
+}
+
+/// 按 --path / --type 过滤候选项目；均未指定时返回全部
+fn filter_candidates(
     root: &Path,
     projects: &[DetectedProject],
     cwd: &Path,
     args: &ReleaseArgs,
-) -> Result<DetectedProject, ScxVoidError> {
-    if projects.is_empty() {
-        return Err(ScxVoidError::ReleaseProjectNotDetected(
-            "未检测到可发布项目（支持 node / tauri / android / swift，会自动扫描仓库子目录）".to_string(),
-        ));
-    }
+) -> Result<Vec<DetectedProject>, ScxVoidError> {
     if let Some(raw) = &args.path {
-        return resolve_by_path(root, projects, cwd, raw);
+        return resolve_by_path(root, projects, cwd, raw).map(|p| vec![p]);
     }
-
-    let candidates: Vec<DetectedProject> = if let Some(t) = &args.r#type {
+    if let Some(t) = &args.r#type {
         let kind = ProjectKind::parse(t).ok_or_else(|| {
             ScxVoidError::ReleaseProjectNotDetected(format!(
                 "--type '{}' 无效，可选: node, tauri, android, swift",
                 t
             ))
         })?;
-        let matched: Vec<_> = projects.iter().filter(|p| p.kind == kind).cloned().collect();
+        let matched: Vec<_> = projects
+            .iter()
+            .filter(|p| p.kind == kind)
+            .cloned()
+            .collect();
         if matched.is_empty() {
             return Err(ScxVoidError::ReleaseProjectNotDetected(format!(
                 "未找到类型为 {} 的项目",
                 kind.as_str()
             )));
         }
-        matched
-    } else {
-        projects.to_vec()
-    };
+        return Ok(matched);
+    }
+    Ok(projects.to_vec())
+}
 
+/// 当前目录所在候选项目下标（最深者优先）
+fn cwd_project_index(root: &Path, candidates: &[DetectedProject], cwd: &Path) -> Option<usize> {
     let cwd_abs = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
-    // 当前目录所在项目（最深者优先）
-    let containing = candidates
+    candidates
         .iter()
         .enumerate()
         .filter(|(_, p)| cwd_abs.starts_with(root.join(&p.rel_dir)))
-        .max_by_key(|(_, p)| p.rel_dir.len());
+        .max_by_key(|(_, p)| p.rel_dir.len())
+        .map(|(i, _)| i)
+}
+
+/// 命令行指定的递增类型下标（0 patch / 1 minor / 2 major，缺省 patch）
+fn bump_default_index(args: &ReleaseArgs) -> usize {
+    if args.minor {
+        1
+    } else if args.major {
+        2
+    } else {
+        0
+    }
+}
+
+/// 定位要发布的项目（候选已按 --path/--type 过滤）：
+/// 交互模式多候选时列出供选择（当前目录所在项目默认高亮）；
+/// --yes / --dry-run 无法交互，当前目录所在项目自动选中，否则按唯一性或报错
+fn select_project(
+    candidates: &[DetectedProject],
+    root: &Path,
+    cwd: &Path,
+    args: &ReleaseArgs,
+) -> Result<DetectedProject, ScxVoidError> {
+    let containing = cwd_project_index(root, candidates, cwd);
 
     // 非交互（--yes / --dry-run）：所在项目直接选中，避免脚本中断
     if args.yes || args.dry_run {
-        if let Some((_, p)) = containing {
-            return Ok(p.clone());
+        if let Some(i) = containing {
+            return Ok(candidates[i].clone());
         }
         return match candidates.len() {
-            1 => Ok(candidates.into_iter().next().unwrap()),
-            _ => Err(ambiguous_error(&candidates)),
+            1 => Ok(candidates[0].clone()),
+            _ => Err(ambiguous_error(candidates)),
         };
     }
 
     match candidates.len() {
-        1 => Ok(candidates.into_iter().next().unwrap()),
+        1 => Ok(candidates[0].clone()),
         _ => {
             let items: Vec<String> = candidates
                 .iter()
                 .map(|p| format!("{}  {}", p.kind.as_str(), p.display_path()))
                 .collect();
-            let default = containing.map(|(i, _)| i).unwrap_or(0);
+            let default = containing.unwrap_or(0);
             let selected = Select::new()
                 .with_prompt("选择要发布的项目")
                 .items(&items)
                 .default(default)
                 .interact()
                 .map_err(|e| ScxVoidError::GeneralError(e.to_string()))?;
-            Ok(candidates.into_iter().nth(selected).unwrap())
+            Ok(candidates[selected].clone())
         }
     }
 }

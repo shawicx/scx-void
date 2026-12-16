@@ -20,6 +20,7 @@ pub fn draw(f: &mut Frame, state: &State) {
             "选择要测试的模型",
             &state.model_select,
             "space 选中/取消  tab 全选可见  enter 下一步  esc 退出  输入即过滤",
+            &|_| String::new(),
         ),
         Screen::Questions => render_multiselect(
             f,
@@ -27,6 +28,7 @@ pub fn draw(f: &mut Frame, state: &State) {
             "选择题库",
             &state.question_select,
             "space 选中/取消  tab 全选可见  enter 开始测试  shift+tab 返回  esc 退出  输入即过滤",
+            &|_| String::new(),
         ),
         Screen::Running => draw_running(f, state),
         Screen::Report => draw_report(f, state),

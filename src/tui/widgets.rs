@@ -141,13 +141,16 @@ impl MultiSelectState {
     }
 }
 
-/// 渲染多选列表：标题（含已选数）+ 过滤行 + 列表 + 快捷键提示
+/// 渲染多选列表：标题（含已选数）+ 过滤行 + 列表 + 快捷键提示。
+///
+/// `suffix` 为列表项后缀（如实时检测状态），不参与过滤匹配
 pub fn render_multiselect(
     f: &mut Frame,
     area: Rect,
     title: &str,
     state: &MultiSelectState,
     hints: &str,
+    suffix: &dyn Fn(usize) -> String,
 ) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
@@ -176,11 +179,12 @@ pub fn render_multiselect(
     let items: Vec<ListItem> = visible
         .iter()
         .map(|&idx| {
-            let line = if state.is_checked(idx) {
-                Line::from(Span::from(format!("[✓] {}", state.label(idx))).green())
+            let base = if state.is_checked(idx) {
+                Span::from(format!("[✓] {}", state.label(idx))).green()
             } else {
-                Line::from(Span::from(format!("[ ] {}", state.label(idx))))
+                Span::from(format!("[ ] {}", state.label(idx)))
             };
+            let line = Line::from(vec![base, Span::from(suffix(idx)).dark_gray()]);
             ListItem::new(line)
         })
         .collect();
