@@ -23,12 +23,47 @@
 | `TemplateNotFound` | 模板未找到 |
 | `UnsupportedProjectType` | 不支持的项目类型 |
 | `AiRuleFileExists` | AGENTS.md 已存在（未指定 `--force`） |
-| `InvalidTemplateType` | 无效的模板类型 |
+| `UnknownStackType` | 未知的技术栈类型（ai-rule `-t` 参数） |
 | `InvalidGitHubUrl` | 无效的 GitHub URL 格式 |
 | `ArchiveExtractError` | zip 归档解压失败 |
 | `TemplateDownloadFailed` | 模板下载失败（HTTP 错误等） |
 | `GitTemplateNotFound` | 模板 ID 不存在 |
 | `GitBranchNotFound` | Git 分支名无效 |
+
+### 开发环境安装错误（setup）
+
+| 变体 | 说明 |
+|------|------|
+| `InstallationFailed { component, reason }` | 组件安装失败 |
+| `ShellConfigError { path, reason }` | Shell 配置文件写入失败 |
+
+### 图像转换 / 压缩错误（convert / compress）
+
+| 变体 | 说明 |
+|------|------|
+| `UnsupportedImageFormat` | 不支持的图像格式 |
+| `ImageConversionFailed { source, target, reason }` | 格式转换失败 |
+| `ConverterNotFound { tool, hint }` | 未安装转换工具 |
+| `UnsupportedCompressFormat` | 不支持的压缩格式 |
+| `CompressionFailed { source, reason }` | 压缩失败 |
+| `CompressorNotFound { tool, hint }` | 未安装压缩工具 |
+
+### 版本发布错误（release）
+
+| 变体 | 说明 |
+|------|------|
+| `ReleaseProjectNotDetected` | 无法识别项目类型 |
+| `InvalidVersion` | 版本号格式无效 |
+| `VersionFieldMissing` | 缺少 version 字段 |
+| `TagAlreadyExists` | git tag 已存在 |
+| `NotAGitRepository` | 当前目录不是 git 仓库 |
+| `DirtyWorktree` | 工作区存在未提交改动 |
+| `PrivatePackage` | package.json 标记 private，无法 npm 发布 |
+| `GitRemoteMissing` | 未配置 git 远程 |
+| `ReleaseToolNotFound { tool, hint }` | 缺少发布所需工具 |
+| `GitCommandFailed { command, reason }` | git 命令执行失败 |
+| `ReleaseStepFailed { step, completed, reason }` | 发布步骤失败（含已完成步骤） |
+| `ManifestEditError { path, reason }` | package.json / tauri.conf.json / Cargo.toml 编辑失败 |
 
 ### 音频相关错误
 
@@ -47,8 +82,10 @@
 `errors.rs` 中为外部 crate 错误实现了 `From` trait：
 
 ```rust
-impl From<reqwest::Error> for ScxVoidError     // HTTP 错误 → NetworkError
+impl From<reqwest::Error> for ScxVoidError       // HTTP 错误 → NetworkError
 impl From<zip::result::ZipError> for ScxVoidError // zip 错误 → ArchiveExtractError
+impl From<serde_json::Error> for ScxVoidError    // JSON 错误 → ManifestEditError
+impl From<bench::config::ConfigError> for ScxVoidError // 配置错误 → FileSystemError
 ```
 
 ## 使用规范
@@ -88,4 +125,4 @@ let file = fs::read_to_string(path).map_err(|e| {
 
 ---
 
-> 最后更新：2026-04-26
+> 最后更新：2026-12-16

@@ -46,7 +46,7 @@
 
 | 文档 | 说明 |
 |------|------|
-| [CLI 命令参考](cli/CLI-Reference.md) | `project` / `system` / `setup` / `audio` 全部命令、参数和用法 |
+| [CLI 命令参考](cli/CLI-Reference.md) | `project` / `system` / `setup` / `convert` / `compress` / `release` / `changelog` / `bench` / `audio` 全部命令、参数和用法 |
 
 ### services/project — 项目管理模块
 

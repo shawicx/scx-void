@@ -70,9 +70,15 @@ cargo test --features audio
 | 文件 | 覆盖范围 |
 |------|----------|
 | `tests/system_commands_test.rs` | system 命令帮助文本和参数验证 |
-| `tests/audio_transcribe_test.rs` | audio 命令帮助文本和错误处理 |
+| `tests/audio_transcribe_test.rs` | audio 命令帮助文本和错误处理（`#![cfg(feature = "audio")]` 门控，仅启用 feature 时编译） |
 | `tests/ai_rule_test.rs` | AI 规则文件生成、覆盖和备份 |
 | `tests/git_phase1_test.rs` | Git 模块基础验证 |
+| `tests/release_test.rs` | 版本发布：项目探测、版本号与 tag、多项目规则 |
+| `tests/changelog_test.rs` | CHANGELOG 生成与增量更新 |
+| `tests/compress_test.rs` | 图片压缩格式检测与参数 |
+| `tests/convert_test.rs` | 图像格式转换 |
+| `tests/bench_tui_test.rs` | bench TUI 与全局 `--no-tui` 参数 |
+| `tests/setup_test.rs` | setup devenv 子命令与 frontend 移除断言 |
 
 ---
 
@@ -152,14 +158,27 @@ mod tests {
 
 ---
 
-## 新增项目类型指南
+## 扩展指南
 
-1. 在 `src/services/project/installers/` 创建安装器文件
-2. 在 `src/services/project/templates/` 创建模板定义文件（如需要）
-3. 在对应 `mod.rs` 中注册模块
-4. 在 `project_service.rs` 添加类型索引映射
-5. 在 `tests/` 添加集成测试
-6. 运行 `cargo clippy` 和 `cargo test` 验证
+### 新增 init 模板
+
+1. 在 `src/services/project/git/registry.rs` 注册 `GitTemplate`（ID / 名称 / GitHub 仓库 / 默认分支）
+2. 模板仓库内放置对应技术栈的 AGENTS.md（init 时随模板生成）
+3. 在 `tests/git_phase1_test.rs` 或新增测试中覆盖
+
+### 新增 ai-rule 技术栈
+
+1. 在 `assets/templates/ai_rule/` 添加规则模板（如 `go-cli.md`）
+2. 在 `src/services/project/ai_rule.rs` 注册技术栈 ID 与模板映射
+3. 在 `tests/ai_rule_test.rs` 添加用例
+
+### 新增 devenv 组件
+
+1. 在 `src/services/setup/<分组>/` 实现组件（声明 `Installer` trait：`id` / `group` / `steps()` / `is_installed()`）
+2. 在 `SetupService::new()` 按分组注册（保持同分组连续）
+3. 在 `src/services/setup/mod.rs` 的注册表测试补命令表断言
+
+→ 详见 [环境安装服务](../services/setup/Setup-Service.md)
 
 ---
 
@@ -171,4 +190,4 @@ mod tests {
 
 ---
 
-> 最后更新：2026-04-25
+> 最后更新：2026-12-16
