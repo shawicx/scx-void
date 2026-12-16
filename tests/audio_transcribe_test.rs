@@ -1,3 +1,6 @@
+// audio 命令依赖 audio feature,未启用时整个测试文件不编译
+#![cfg(feature = "audio")]
+
 use assert_cmd::Command;
 
 #[allow(deprecated)]

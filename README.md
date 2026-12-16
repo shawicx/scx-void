@@ -1,6 +1,6 @@
 # scx-void
 
-一款面向前端开发者的 Rust CLI 工具，提供项目初始化、环境搭建、AI 规则管理、系统操作等能力。
+一款面向开发者的 Rust CLI 工具，提供项目初始化、开发环境搭建、AI 规则管理、系统操作等能力。
 
 ## 安装
 
@@ -101,25 +101,34 @@ scx-void project ai-rule -t vue3 -f
 >
 > `project init` 创建新项目时，会按所选模板自动生成对应的 AGENTS.md。
 
-### `setup frontend` — 搭建前端开发环境
+### `setup devenv` — 搭建开发环境
 
-交互式选择并安装前端开发工具。TTY 终端下进入内嵌 TUI：各组件的检测状态（检测中/已安装版本）在后台并行检测并实时刷新，多选后回车开始安装（安装阶段回终端执行，日志直接输出）；非 TTY 或 `--no-tui` 时回退问答模式。
+交互式选择并安装开发环境组件，按分组管理。TTY 终端下进入两级内嵌 TUI（选分组 → 选组件，检测状态在后台并行检测并实时刷新，推荐项默认勾选）；非 TTY 或 `--no-tui` 时回退问答模式。选择完成后回终端打印安装计划（依赖自动补全并标注），确认后执行，安装日志直接输出，结束打印摘要与后续步骤。
 
 ```bash
-scx-void setup frontend
+scx-void setup devenv
 ```
 
-**可选组件：**
+**分组与组件（共 40 个，macOS；Windows 37 个）：**
 
-- **fnm** — Node.js 版本管理器
-- **Node.js** — 通过 fnm 安装最新 LTS 版本
-- **pnpm** — 包管理器
-- **Bun** — JavaScript 运行时与包管理器
-- **chsrc** — 换源工具（中国大陆用户推荐）
-- **Cursor** — 代码编辑器
-- **VS Code** — 代码编辑器
-- **WebStorm** — IDE（仅 macOS）
-- **Zed** — 代码编辑器（仅 macOS）
+| 分组 | 组件 |
+|------|------|
+| 基础工具 | Homebrew（macOS） |
+| AI IDE | Zed（推荐）、Cursor（macOS 需手动）、VS Code、WebStorm、Claude Code、Codex CLI、IntelliJ IDEA CE、PyCharm CE、Trae、ZCode、Qoder |
+| Node.js / 前端 | fnm（推荐）、Node.js LTS（推荐）、pnpm（推荐）、Bun |
+| Python | uv（推荐）、Python（uv 管理，推荐）、Poetry、Ruff |
+| Java | JDK（Eclipse Temurin，跟随最新 GA）、Maven（推荐）、Gradle、SDKMAN!（macOS） |
+| Rust | Rustup（推荐）、Rust stable（推荐） |
+| 本地 AI | Ollama（推荐）、Ollama 模型（交互选择）、Hugging Face CLI |
+| 镜像加速 | chsrc、npm / pnpm / Bun / PyPI / uv / Maven+Gradle / Cargo / Rustup / Homebrew 镜像、Hugging Face 镜像 |
+
+**说明：**
+
+- **依赖自动补全**：如只勾选 pnpm，会自动按序补装 fnm → Node.js，并在确认页标注
+- **手动安装项**（如 macOS 上的 Cursor、Windows 上的 Maven / Gradle）只提示官网地址，不计入安装结果
+- **换源全部显式勾选**（镜像加速分组）；Hugging Face 镜像通过 `HF_ENDPOINT=https://hf-mirror.com` 生效；Ollama 官方无镜像机制
+- 某组件安装失败时继续安装其余组件，依赖失败的组件跳过并说明；**有失败时进程以非零退出码结束**
+- 安装后提示重开终端使 PATH 与环境变量生效；安装了 Ollama 模型后可运行 `scx-void bench` 做本地基准测试
 
 ### `system shutdown` — 系统关机
 

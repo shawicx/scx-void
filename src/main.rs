@@ -32,7 +32,7 @@ enum Commands {
         #[command(subcommand)]
         command: cli::SystemCommands,
     },
-    /// 环境安装命令
+    /// 开发环境安装命令
     Setup {
         #[command(subcommand)]
         command: cli::SetupCommands,

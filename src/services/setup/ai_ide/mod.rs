@@ -1,0 +1,11 @@
+pub mod claude_code;
+pub mod codex;
+pub mod cursor;
+pub mod intellij;
+pub mod pycharm;
+pub mod qoder;
+pub mod trae;
+pub mod vscode;
+pub mod webstorm;
+pub mod zcode;
+pub mod zed;
